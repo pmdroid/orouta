@@ -6,12 +6,18 @@ on:
     tags: ["v*"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: build ui
         working-directory: ui
         run: |
@@ -19,7 +25,7 @@ jobs:
           bun run build
       - name: committed ui/dist is in sync
         run: git diff --exit-code ui/dist && test -z "$(git status --porcelain ui/dist)"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy
       - run: cargo test
@@ -30,20 +36,24 @@ jobs:
 
   site:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: website
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run build
 
   binaries:
     if: github.event_name == 'push'
     needs: test
+    timeout-minutes: 30
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -56,35 +66,53 @@ jobs:
             cargo_target: ""
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - name: build ui
         working-directory: ui
         run: |
           bun install --frozen-lockfile
           bun run build
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: build
+        env:
+          CARGO_TARGET: ${{ matrix.cargo_target }}
+          ARTIFACT: ${{ matrix.artifact }}
         run: |
-          if [ -n "${{ matrix.cargo_target }}" ]; then
-            rustup target add "${{ matrix.cargo_target }}"
-            cargo build --release --target "${{ matrix.cargo_target }}"
-            BIN="target/${{ matrix.cargo_target }}/release/orouta"
+          if [ -n "$CARGO_TARGET" ]; then
+            rustup target add "$CARGO_TARGET"
+            cargo build --release --target "$CARGO_TARGET"
+            BIN="target/${CARGO_TARGET}/release/orouta"
           else
             cargo build --release
             BIN=target/release/orouta
           fi
           strip "$BIN" || true
-          cp "$BIN" "orouta-${{ matrix.artifact }}"
-          chmod +x "orouta-${{ matrix.artifact }}"
-      - uses: actions/upload-artifact@v4
+          cp "$BIN" "orouta-${ARTIFACT}"
+          chmod +x "orouta-${ARTIFACT}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: orouta-${{ matrix.artifact }}
           path: orouta-${{ matrix.artifact }}
           if-no-files-found: error
-      - if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+
+  publish-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          files: orouta-${{ matrix.artifact }}
+          pattern: orouta-*
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          files: dist/orouta-*
           generate_release_notes: true
           fail_on_unmatched_files: true
